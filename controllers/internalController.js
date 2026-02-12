@@ -14,13 +14,13 @@ const db = require('../utils/db');
  */
 class InternalController {
   constructor(dependencies = {}) {
-    this.taskExecutor = dependencies.taskExecutor; // Task executor
-    this.resultSubmitter = dependencies.resultSubmitter; // Result submitter
-    this.taskQueueService = dependencies.taskQueueService; // Task queue service
-    this.logger = dependencies.logger || console; // Logger
+    this.taskExecutor = dependencies.taskExecutor;
+    this.resultSubmitter = dependencies.resultSubmitter;
+    this.taskQueueService = dependencies.taskQueueService;
+    this.logger = dependencies.logger || { info: () => {}, warn: () => {}, error: () => {} };
     this.workerId = process.env.WORKER_ID || `worker-${process.pid}`;
-    this.isFetchingTasks = false; // Mutex for preventing concurrent task fetches
-    this.isProcessingTasks = false; // Mutex for preventing concurrent task processing
+    this.isFetchingTasks = false;
+    this.isProcessingTasks = false;
   }
 
   /**
@@ -29,14 +29,9 @@ class InternalController {
    * Node responds and immediately fetches pending tasks
    */
   ping = async (req, res) => {
-    console.log('[InternalController] Ping received - START', {
-      workerId: this.workerId,
-      timestamp: req.headers['x-timestamp'],
-      time: new Date().toISOString(),
-    });
+    this.logger.info({ workerId: this.workerId, timestamp: req.headers['x-timestamp'] }, 'Ping received');
 
     try {
-      // Send immediate response
       res.json({
         status: 'ok',
         worker_id: this.workerId,
@@ -44,7 +39,7 @@ class InternalController {
         uptime: process.uptime(),
       });
 
-      console.log('[InternalController] Ping response sent');
+      this.logger.info('Ping response sent');
 
       // Asynchronously fetch tasks from Laravel (with concurrency control)
       setImmediate(async () => {
@@ -53,17 +48,11 @@ class InternalController {
           await this._fetchTasksFromLaravel();
           console.log('[InternalController] Async task fetch completed');
         } catch (error) {
-          console.error('[InternalController] Async task fetch failed', {
-            error: error.message,
-            stack: error.stack,
-          });
+          this.logger.error({ error: error.message, stack: error.stack }, 'Async task fetch failed');
         }
       });
     } catch (error) {
-      console.error('[InternalController] Error in ping handler', {
-        error: error.message,
-        stack: error.stack,
-      });
+      this.logger.error({ error: error.message, stack: error.stack }, 'Error in ping handler');
       res.status(500).json({ error: error.message });
     }
   };
@@ -73,59 +62,47 @@ class InternalController {
    * @private
    */
   async _fetchTasksFromLaravel() {
-    console.log('[InternalController] _fetchTasksFromLaravel START');
+    this.logger.info('_fetchTasksFromLaravel START');
     
-    // Concurrency control: prevent multiple simultaneous fetches
     if (this.isFetchingTasks) {
-      console.log('[InternalController] Already fetching tasks, skipping duplicate request');
+      this.logger.info('Already fetching tasks, skipping duplicate request');
       return;
     }
     
     this.isFetchingTasks = true;
 
-      if (!process.env.LARAVEL_INTERNAL_URL || !process.env.LOCALBROWSER_SECRET) {
-        console.warn('[InternalController] Laravel integration not configured');
-        return;
-      }
+    if (!process.env.LARAVEL_INTERNAL_URL || !process.env.LOCALBROWSER_SECRET) {
+      this.logger.warn('Laravel integration not configured');
+      return;
+    }
 
     try {
-      console.log('[InternalController] Creating handshake instance', {
-        laravelUrl: process.env.LARAVEL_INTERNAL_URL,
-      });
+      this.logger.info({ laravelUrl: process.env.LARAVEL_INTERNAL_URL }, 'Creating handshake instance');
 
       const handshake = new StartupWorkerHandshake({
         laravelUrl: process.env.LARAVEL_INTERNAL_URL,
         secret: process.env.LOCALBROWSER_SECRET,
         workerId: this.workerId,
-        logger: console,
+        logger: this.logger,
         maxRetries: 3,
       });
 
-      console.log('[InternalController] Executing handshake');
+      this.logger.info('Executing handshake');
       const tasks = await handshake.execute();
 
-      console.log('[InternalController] Handshake completed', {
-        taskCount: tasks.length,
-      });
+      this.logger.info({ taskCount: tasks.length }, 'Handshake completed');
 
       if (tasks.length > 0) {
-        console.log('[InternalController] Processing tasks', {
-          count: tasks.length,
-        });
-
-        // Process tasks asynchronously without blocking (with concurrency control)
+        this.logger.info({ count: tasks.length }, 'Processing tasks');
         await this._processTasks(tasks);
       } else {
-        console.log('[InternalController] No tasks returned from Laravel');
+        this.logger.info('No tasks returned from Laravel');
       }
     } catch (error) {
-      console.error('[InternalController] Error fetching tasks', {
-        error: error.message,
-        stack: error.stack,
-      });
+      this.logger.error({ error: error.message, stack: error.stack }, 'Error fetching tasks');
     } finally {
       this.isFetchingTasks = false;
-      console.log('[InternalController] _fetchTasksFromLaravel END');
+      this.logger.info('_fetchTasksFromLaravel END');
     }
   }
 
@@ -134,10 +111,8 @@ class InternalController {
    * @private
    */
   async _processTasks(tasks) {
-    // Check if already processing to prevent concurrent operations
     if (this.isProcessingTasks) {
-      console.warn('[InternalController] Already processing tasks, queueing new batch');
-      // In future, could queue these tasks instead of dropping
+      this.logger.warn('Already processing tasks, queueing new batch');
       return;
     }
 
@@ -146,43 +121,26 @@ class InternalController {
     try {
       for (const laravelTask of tasks) {
         try {
-          // Validate task structure before processing
           if (!this._validateTask(laravelTask)) {
-            console.error('[InternalController] Invalid task structure', {
-              task: laravelTask,
-            });
+            this.logger.error({ task: laravelTask }, 'Invalid task structure');
             continue;
           }
 
-          console.log('[InternalController] Processing Laravel task', {
-            laravelTaskId: laravelTask.id,
-            type: laravelTask.type,
-          });
+          this.logger.info({ laravelTaskId: laravelTask.id, type: laravelTask.type }, 'Processing Laravel task');
 
-          // Execute task using TaskExecutor
           const result = await this.taskExecutor.execute(laravelTask);
 
-          console.log('[InternalController] Task execution completed', {
-            taskId: laravelTask.id,
-            success: result.success,
-          });
+          this.logger.info({ taskId: laravelTask.id, success: result.success }, 'Task execution completed');
 
-          // Submit result back to Laravel
           if (this.resultSubmitter) {
             await this.resultSubmitter.submit(result);
           }
         } catch (error) {
-          console.error('[InternalController] Failed to process task', {
-            taskId: laravelTask.id,
-            error: error.message,
-            stack: error.stack,
-          });
+          this.logger.error({ taskId: laravelTask.id, error: error.message, stack: error.stack }, 'Failed to process task');
         }
       }
 
-      console.log('[InternalController] All tasks processed', {
-        count: tasks.length,
-      });
+      this.logger.info({ count: tasks.length }, 'All tasks processed');
     } finally {
       this.isProcessingTasks = false;
     }
@@ -194,22 +152,22 @@ class InternalController {
    */
   _validateTask(task) {
     if (!task || typeof task !== 'object') {
-      console.error('[InternalController] Task is not an object');
+      this.logger.error('Task is not an object');
       return false;
     }
 
     if (!task.id) {
-      console.error('[InternalController] Task missing required field: id');
+      this.logger.error('Task missing required field: id');
       return false;
     }
 
     if (!task.type) {
-      console.error('[InternalController] Task missing required field: type');
+      this.logger.error('Task missing required field: type');
       return false;
     }
 
     if (!task.url) {
-      console.error('[InternalController] Task missing required field: url');
+      this.logger.error('Task missing required field: url');
       return false;
     }
 
@@ -248,10 +206,7 @@ class InternalController {
       // Mark tasks as processing in database
       await this._markTasksProcessing(tasks);
 
-      this.logger.info('[InternalController] Returning tasks to worker', {
-        workerId: this.workerId,
-        taskCount: tasks.length,
-      });
+      this.logger.info({ workerId: this.workerId, taskCount: tasks.length }, 'Returning tasks to worker');
 
       return res.json({
         status: 'ok',
@@ -259,7 +214,7 @@ class InternalController {
         timestamp: Math.floor(Date.now() / 1000),
       });
     } catch (error) {
-      this.logger.error('[InternalController] requestWork failed:', error);
+      this.logger.error({ error: error.message }, 'requestWork failed');
 
       return res.status(500).json({
         error: error.message,
@@ -276,11 +231,7 @@ class InternalController {
     const { task_id, success, result, error, executed_at, duration_ms } = req.body;
 
     try {
-      this.logger.info('[InternalController] Task result received', {
-        taskId: task_id,
-        success,
-        duration: duration_ms,
-      });
+      this.logger.info({ taskId: task_id, success, duration: duration_ms }, 'Task result received');
 
       // Validate result payload
       if (!task_id) {
@@ -302,9 +253,7 @@ class InternalController {
       // Laravel will handle aggregation and analysis
       await this._notifyLaravelOfResult(task_id);
 
-      this.logger.info('[InternalController] Task result processed', {
-        taskId: task_id,
-      });
+      this.logger.info({ taskId: task_id }, 'Task result processed');
 
       return res.json({
         status: 'accepted',
@@ -312,7 +261,7 @@ class InternalController {
         timestamp: Math.floor(Date.now() / 1000),
       });
     } catch (error) {
-      this.logger.error('[InternalController] submitResult failed:', error);
+      this.logger.error({ error: error.message }, 'submitResult failed');
 
       return res.status(500).json({
         error: error.message,
@@ -327,7 +276,7 @@ class InternalController {
    */
   async _getQueuedTasks(limit) {
     if (!this.taskQueueService) {
-      this.logger.warn('[InternalController] TaskQueueService not available, using database directly');
+      this.logger.warn('TaskQueueService not available, using database directly');
       try {
         const stmt = db.prepare(`
           SELECT id, type, url, payload, created_at
@@ -347,7 +296,7 @@ class InternalController {
           created_at: row.created_at,
         }));
       } catch (error) {
-        this.logger.error('[InternalController] Failed to get queued tasks:', error);
+        this.logger.error({ error: error.message }, 'Failed to get queued tasks');
         return [];
       }
     }
@@ -376,12 +325,9 @@ class InternalController {
       const processingBy = `${os.hostname()}:${process.pid}`;
       stmt.run(this.workerId, processingBy, ...taskIds);
       
-      this.logger.info('[InternalController] Marked tasks as processing', {
-        count: taskIds.length,
-        workerId: this.workerId,
-      });
+      this.logger.info({ count: taskIds.length, workerId: this.workerId }, 'Marked tasks as processing');
     } catch (error) {
-      this.logger.error('[InternalController] Failed to mark tasks as processing:', error);
+      this.logger.error({ error: error.message }, 'Failed to mark tasks as processing');
       throw error;
     }
   }
@@ -419,12 +365,9 @@ class InternalController {
         taskResult.task_id
       );
       
-      this.logger.info('[InternalController] Updated task result', {
-        taskId: taskResult.task_id,
-        status,
-      });
+      this.logger.info({ taskId: taskResult.task_id, status }, 'Updated task result');
     } catch (error) {
-      this.logger.error('[InternalController] Failed to update task result:', error);
+      this.logger.error({ error: error.message }, 'Failed to update task result');
       throw error;
     }
   }
@@ -434,9 +377,8 @@ class InternalController {
    * @private
    */
   async _notifyLaravelOfResult(taskId) {
-    // Only notify Laravel if we have the configuration
     if (!process.env.LARAVEL_INTERNAL_URL || !process.env.LOCALBROWSER_SECRET) {
-      this.logger.warn('[InternalController] Cannot notify Laravel - not configured');
+      this.logger.warn('Cannot notify Laravel - not configured');
       return;
     }
 
@@ -448,14 +390,9 @@ class InternalController {
         .digest('hex');
 
       const url = new URL('/internal/task-complete', process.env.LARAVEL_INTERNAL_URL);
-      const isHttps = url.protocol === 'https:';
-      const client = isHttps ? https : http;
+      const client = url.protocol === 'https:' ? https : http;
 
-      const payload = JSON.stringify({
-        task_id: taskId,
-        worker_id: this.workerId,
-        timestamp,
-      });
+      const payload = JSON.stringify({ task_id: taskId, worker_id: this.workerId, timestamp });
 
       const options = {
         hostname: url.hostname,
@@ -478,7 +415,7 @@ class InternalController {
           res.on('data', chunk => data += chunk);
           res.on('end', () => {
             if (res.statusCode >= 200 && res.statusCode < 300) {
-              this.logger.info('[InternalController] Laravel notified successfully', { taskId });
+              this.logger.info({ taskId }, 'Laravel notified successfully');
               resolve();
             } else {
               reject(new Error(`Laravel returned ${res.statusCode}: ${data}`));
@@ -486,21 +423,13 @@ class InternalController {
           });
         });
 
-        req.setTimeout(10000, () => {
-          req.destroy();
-          reject(new Error('Request timeout'));
-        });
-
+        req.setTimeout(10000, () => { req.destroy(); reject(new Error('Request timeout')); });
         req.on('error', reject);
         req.write(payload);
         req.end();
       });
     } catch (error) {
-      this.logger.error('[InternalController] Failed to notify Laravel:', {
-        taskId,
-        error: error.message,
-      });
-      // Don't throw - notification failure shouldn't break task processing
+      this.logger.error({ taskId, error: error.message }, 'Failed to notify Laravel');
     }
   }
 }

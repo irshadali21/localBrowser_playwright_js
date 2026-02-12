@@ -11,12 +11,12 @@ const TaskQueueService = require('./taskQueueService');
 class TaskMaintenanceWorker {
   constructor(config = {}) {
     this.taskQueueService = config.taskQueueService || new TaskQueueService();
-    this.logger = config.logger || console;
+    this.logger = config.logger || { info: () => {}, warn: () => {}, error: () => {} };
     
-    this.stuckTaskIntervalMs = config.stuckTaskIntervalMs || 300000; // 5 minutes
+    this.stuckTaskIntervalMs = config.stuckTaskIntervalMs || 300000;
     this.stuckTaskThresholdMinutes = config.stuckTaskThresholdMinutes || 30;
     
-    this.cleanupIntervalMs = config.cleanupIntervalMs || 3600000; // 1 hour
+    this.cleanupIntervalMs = config.cleanupIntervalMs || 3600000;
     this.cleanupOlderThanDays = config.cleanupOlderThanDays || 7;
     
     this.isRunning = false;
@@ -24,27 +24,24 @@ class TaskMaintenanceWorker {
     this.cleanupIntervalId = null;
   }
 
-  /**
-   * Start maintenance worker
-   */
   start() {
     if (this.isRunning) {
-      this.logger.warn('[TaskMaintenance] Already running');
+      this.logger.warn('TaskMaintenance already running');
       return;
     }
 
     this.isRunning = true;
-    this.logger.info('[TaskMaintenance] Starting task maintenance worker');
+    this.logger.info('Starting task maintenance worker');
 
     // Reset stuck tasks periodically
     this.stuckTaskIntervalId = setInterval(async () => {
       try {
         const reset = await this.taskQueueService.resetStuckTasks(this.stuckTaskThresholdMinutes);
         if (reset > 0) {
-          this.logger.warn('[TaskMaintenance] Reset stuck tasks', { count: reset });
+          this.logger.warn({ count: reset }, 'Reset stuck tasks');
         }
       } catch (error) {
-        this.logger.error('[TaskMaintenance] Failed to reset stuck tasks:', error);
+        this.logger.error({ error: error.message }, 'Failed to reset stuck tasks');
       }
     }, this.stuckTaskIntervalMs);
 
@@ -53,27 +50,21 @@ class TaskMaintenanceWorker {
       try {
         const deleted = await this.taskQueueService.cleanupOldTasks(this.cleanupOlderThanDays);
         if (deleted > 0) {
-          this.logger.info('[TaskMaintenance] Cleaned up old tasks', { count: deleted });
+          this.logger.info({ count: deleted }, 'Cleaned up old tasks');
         }
       } catch (error) {
-        this.logger.error('[TaskMaintenance] Failed to clean up old tasks:', error);
+        this.logger.error({ error: error.message }, 'Failed to clean up old tasks');
       }
     }, this.cleanupIntervalMs);
 
-    this.logger.info('[TaskMaintenance] Maintenance schedules configured', {
-      stuckTaskCheck: `every ${this.stuckTaskIntervalMs / 1000}s`,
-      cleanup: `every ${this.cleanupIntervalMs / 1000}s`,
-    });
+    this.logger.info({
+      stuckTaskCheckMs: this.stuckTaskIntervalMs,
+      cleanupIntervalMs: this.cleanupIntervalMs
+    }, 'Maintenance schedules configured');
   }
 
-  /**
-   * Stop maintenance worker
-   */
   stop() {
-    if (!this.isRunning) {
-      return;
-    }
-
+    if (!this.isRunning) return;
     this.isRunning = false;
 
     if (this.stuckTaskIntervalId) {
@@ -86,7 +77,7 @@ class TaskMaintenanceWorker {
       this.cleanupIntervalId = null;
     }
 
-    this.logger.info('[TaskMaintenance] Stopped task maintenance worker');
+    this.logger.info('Task maintenance worker stopped');
   }
 }
 

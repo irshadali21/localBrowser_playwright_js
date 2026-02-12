@@ -1,5 +1,6 @@
 // services/taskProcessor.js
 const TaskQueueService = require('./taskQueueService');
+const os = require('os');
 
 /**
  * Task Processor
@@ -12,118 +13,72 @@ class TaskProcessor {
     this.taskQueueService = dependencies.taskQueueService || new TaskQueueService();
     this.taskExecutor = dependencies.taskExecutor;
     this.resultSubmitter = dependencies.resultSubmitter;
-    this.logger = dependencies.logger || console;
+    this.logger = dependencies.logger || { info: () => {}, warn: () => {}, error: () => {} };
     
     this.isRunning = false;
-    this.intervalMs = dependencies.intervalMs || 5000; // Check every 5 seconds
+    this.intervalMs = dependencies.intervalMs || 5000;
     this.maxConcurrent = dependencies.maxConcurrent || 3;
     this.activeTasks = new Set();
     this.intervalId = null;
   }
 
-  /**
-   * Start the background processor
-   */
   start() {
     if (this.isRunning) {
-      this.logger.warn('[TaskProcessor] Already running');
+      this.logger.warn('TaskProcessor already running');
       return;
     }
 
     this.isRunning = true;
-    this.logger.info('[TaskProcessor] Starting background task processor', {
-      intervalMs: this.intervalMs,
-      maxConcurrent: this.maxConcurrent,
-    });
+    this.logger.info({ intervalMs: this.intervalMs, maxConcurrent: this.maxConcurrent }, 'Starting task processor');
 
-    // Initial run
     this._processLoop();
-
-    // Schedule periodic runs
-    this.intervalId = setInterval(() => {
-      this._processLoop();
-    }, this.intervalMs);
+    this.intervalId = setInterval(() => this._processLoop(), this.intervalMs);
   }
 
-  /**
-   * Stop the background processor
-   */
   stop() {
-    if (!this.isRunning) {
-      return;
-    }
-
+    if (!this.isRunning) return;
     this.isRunning = false;
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
     }
-
-    this.logger.info('[TaskProcessor] Stopped background task processor');
+    this.logger.info('Task processor stopped');
   }
 
-  /**
-   * Process loop - checks for pending tasks and processes them
-   * @private
-   */
   async _processLoop() {
     try {
-      // Don't fetch new tasks if we're at capacity
-      if (this.activeTasks.size >= this.maxConcurrent) {
-        return;
-      }
+      if (this.activeTasks.size >= this.maxConcurrent) return;
 
-      // Calculate how many tasks we can take
       const availableSlots = this.maxConcurrent - this.activeTasks.size;
-
-      // Get pending tasks
       const tasks = await this.taskQueueService.getPendingTasks(availableSlots);
 
-      if (tasks.length === 0) {
-        return;
-      }
+      if (tasks.length === 0) return;
 
-      this.logger.info('[TaskProcessor] Found pending tasks', {
-        count: tasks.length,
-        activeCount: this.activeTasks.size,
-      });
+      this.logger.info({ count: tasks.length, activeCount: this.activeTasks.size }, 'Found pending tasks');
 
-      // Process each task
       for (const task of tasks) {
         this._processTask(task);
       }
     } catch (error) {
-      this.logger.error('[TaskProcessor] Error in process loop:', error);
+      this.logger.error({ error: error.message }, 'Process loop error');
     }
   }
 
-  /**
-   * Process a single task (async, non-blocking)
-   * @private
-   */
   async _processTask(task) {
-    // Add to active tasks
     this.activeTasks.add(task.id);
 
     try {
-      this.logger.info('[TaskProcessor] Processing task', {
-        taskId: task.id,
-        type: task.type,
-        url: task.url,
-      });
+      this.logger.info({ taskId: task.id, type: task.type, url: task.url }, 'Processing task');
 
-      // Mark as processing
       await this.taskQueueService.updateTaskStatus(task.id, 'processing', {
         worker_id: process.env.WORKER_ID || `worker-${process.pid}`,
-        processing_by: `${require('os').hostname()}:${process.pid}`,
+        processing_by: `${os.hostname()}:${process.pid}`,
       });
 
-      // Execute task
       const startTime = Date.now();
       const result = await this.taskExecutor.execute(task);
       const duration = Date.now() - startTime;
 
-      // Update task with result
       const status = result.success ? 'completed' : 'failed';
       await this.taskQueueService.updateTaskStatus(task.id, status, {
         result: result.result,
@@ -131,43 +86,28 @@ class TaskProcessor {
         duration_ms: duration,
       });
 
-      this.logger.info('[TaskProcessor] Task completed', {
-        taskId: task.id,
-        success: result.success,
-        duration: `${duration}ms`,
-      });
+      this.logger.info({ taskId: task.id, success: result.success, duration: `${duration}ms` }, 'Task completed');
 
-      // Submit result to Laravel if configured
       if (this.resultSubmitter) {
         try {
           await this.resultSubmitter.submit(result);
         } catch (error) {
-          this.logger.error('[TaskProcessor] Failed to submit result:', error);
+          this.logger.error({ error: error.message }, 'Failed to submit result');
         }
       }
     } catch (error) {
-      this.logger.error('[TaskProcessor] Task processing failed', {
-        taskId: task.id,
-        error: error.message,
-      });
+      this.logger.error({ taskId: task.id, error: error.message }, 'Task processing failed');
 
-      // Update task as failed
       try {
-        await this.taskQueueService.updateTaskStatus(task.id, 'failed', {
-          error: error.message,
-        });
+        await this.taskQueueService.updateTaskStatus(task.id, 'failed', { error: error.message });
       } catch (updateError) {
-        this.logger.error('[TaskProcessor] Failed to update task status:', updateError);
+        this.logger.error({ error: updateError.message }, 'Failed to update task status');
       }
     } finally {
-      // Remove from active tasks
       this.activeTasks.delete(task.id);
     }
   }
 
-  /**
-   * Get processor status
-   */
   getStatus() {
     return {
       running: this.isRunning,

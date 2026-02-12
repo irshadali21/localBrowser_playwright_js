@@ -3,31 +3,32 @@
 
 const { createApp } = require('./bootstrap/app');
 const { startWorker } = require('./bootstrap/worker');
+const { logger } = require('./utils/logger');
 
 const PORT = process.env.PORT || 5000;
 
 // Create and start Express app
 const app = createApp();
 const server = app.listen(PORT, async () => {
-  console.log(`Server running on port ${PORT}`);
+  logger.info({ port: PORT }, 'Server started');
   
   try {
     await startWorker();
-    console.log(`Server ready on port ${PORT}`);
+    logger.info({ port: PORT }, 'Server ready');
   } catch (error) {
-    console.error('Failed to start worker:', error.message);
+    logger.error({ error: error.message }, 'Failed to start worker');
   }
 });
 
 // Server error handling
 server.on('error', (error) => {
-  console.error('[Server] Error:', error.message);
+  logger.error({ error: error.message, code: error.code }, 'Server error');
   if (error.code === 'EADDRINUSE') {
-    console.error(`Port ${PORT} is already in use`);
+    logger.error({ port: PORT }, 'Port already in use');
     process.exit(1);
   }
 });
 
 // Prevent process crashes
-process.on('uncaughtException', (error) => console.error('[Process] Uncaught Exception:', error.message));
-process.on('unhandledRejection', (reason) => console.error('[Process] Unhandled Rejection:', reason));
+process.on('uncaughtException', (error) => logger.error({ error: error.message, stack: error.stack }, 'Uncaught exception'));
+process.on('unhandledRejection', (reason) => logger.error({ reason }, 'Unhandled rejection'));

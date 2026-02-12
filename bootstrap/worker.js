@@ -9,12 +9,14 @@ const TaskMaintenanceWorker = require('../services/taskMaintenanceWorker');
 const StartupWorkerHandshake = require('./startupWorkerHandshake');
 const browserHelper = require('../helpers/browserHelper');
 const { scheduleCleanup } = require('../utils/fileCleanup');
+const { createLogger } = require('../utils/logger');
+
+const log = createLogger('worker');
 
 async function startWorker() {
-  const logger = console;
   const workerId = process.env.WORKER_ID || `worker-${process.pid}`;
   
-  logger.info(`[Worker] Starting worker ${workerId}`);
+  log.info({ workerId }, 'Starting worker');
 
   // Initialize shared services
   const taskExecutor = new TaskExecutor(browserHelper);
@@ -30,9 +32,9 @@ async function startWorker() {
     const intervalHours = parseInt(process.env.CLEANUP_INTERVAL_HOURS) || 6;
     const maxAgeHours = parseInt(process.env.CLEANUP_MAX_AGE_HOURS) || 24;
     scheduleCleanup(intervalHours, maxAgeHours);
-    logger.info(`[Storage] Local cleanup: Every ${intervalHours}h, max ${maxAgeHours}h`);
+    log.info({ storageType, intervalHours, maxAgeHours }, 'Storage cleanup configured');
   } else {
-    logger.info(`[Storage] Using ${storageType} storage - cleanup ${enableCleanup ? 'disabled' : 'disabled'}`);
+    log.info({ storageType, enableCleanup }, 'Storage configured');
   }
 
   // Task processor
@@ -40,20 +42,20 @@ async function startWorker() {
   let taskMaintenanceWorker = null;
 
   if (process.env.ENABLE_TASK_PROCESSOR !== 'false') {
-    const taskQueueService = new TaskQueueService({ logger });
+    const taskQueueService = new TaskQueueService({ logger: log });
 
     taskProcessor = new TaskProcessor({
       taskQueueService,
       taskExecutor,
       resultSubmitter,
-      logger,
+      logger: log,
       intervalMs: parseInt(process.env.TASK_PROCESSOR_INTERVAL_MS) || 5000,
       maxConcurrent: parseInt(process.env.MAX_CONCURRENT_TASKS) || 3,
     });
 
     taskMaintenanceWorker = new TaskMaintenanceWorker({
       taskQueueService,
-      logger,
+      logger: log,
       stuckTaskIntervalMs: parseInt(process.env.STUCK_TASK_CHECK_INTERVAL_MS) || 300000,
       stuckTaskThresholdMinutes: parseInt(process.env.STUCK_TASK_THRESHOLD_MINUTES) || 30,
       cleanupIntervalMs: parseInt(process.env.TASK_CLEANUP_INTERVAL_MS) || 3600000,
@@ -62,7 +64,7 @@ async function startWorker() {
 
     taskProcessor.start();
     taskMaintenanceWorker.start();
-    logger.info('[TaskProcessor] Started background workers');
+    log.info('Background workers started');
   }
 
   // Startup handshake
@@ -71,35 +73,35 @@ async function startWorker() {
       laravelUrl: process.env.LARAVEL_INTERNAL_URL,
       secret: process.env.LOCALBROWSER_SECRET,
       workerId,
-      logger,
+      logger: log,
     });
 
     try {
       const initialTasks = await handshake.execute();
-      logger.info(`[Worker] Handshake complete. ${initialTasks.length} task(s) assigned.`);
+      log.info({ taskCount: initialTasks.length }, 'Handshake complete');
 
       if (initialTasks.length > 0) {
         setImmediate(async () => {
-          logger.info('[Worker] Processing initial tasks...');
+          log.info('Processing initial tasks');
           for (const task of initialTasks) {
             try {
               const result = await taskExecutor.execute(task);
               await resultSubmitter?.submit(result);
-              logger.info(`[Worker] Task ${task.id} completed`);
+              log.info({ taskId: task.id }, 'Task completed');
             } catch (error) {
-              logger.error(`[Worker] Task ${task.id} failed:`, error.message);
+              log.error({ taskId: task.id, error: error.message }, 'Task failed');
             }
           }
         });
       }
     } catch (error) {
-      logger.error('[Worker] Handshake failed:', error.message);
+      log.error({ error: error.message }, 'Handshake failed');
     }
   }
 
   // Graceful shutdown
   const shutdown = () => {
-    logger.info('[Worker] Shutting down...');
+    log.info('Shutting down workers');
     taskProcessor?.stop();
     taskMaintenanceWorker?.stop();
   };
