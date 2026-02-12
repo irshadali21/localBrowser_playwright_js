@@ -1,57 +1,32 @@
 // controllers/chatController.js
-const { prepareChat, sendChat, closeChat, sendChatGPT } = require('../helpers/chatManager');
+const { prepareChat, sendChat, sendChatGPT } = require('../helpers/chatManager');
 const { logErrorToDB } = require('../utils/errorLogger');
 
-// Prepare Gemini session
-exports.prepare = async (req, res, next) => {
+// Helper for consistent error handling
+const withErrorHandler = (controllerName, route, type) => (handler) => async (req, res, next) => {
   try {
-    const result = await prepareChat();
-    res.json(result);
+    await handler(req, res);
   } catch (err) {
-    console.error('[ChatController] Prepare error:', err);
-    logErrorToDB({
-      type: 'CHAT_PREPARE_FAILED',
-      message: err.message,
-      stack: err.stack,
-      route: '/chat/prepare',
-      input: req.body
-    });
+    console.error(`[${controllerName}] ${type.toLowerCase().replace('_', ' ')} error:`, err);
+    logErrorToDB({ type, message: err.message, stack: err.stack, route, input: req.body });
     next(err);
   }
 };
+
+// Prepare Gemini session
+exports.prepare = withErrorHandler('ChatController', '/chat/prepare', 'CHAT_PREPARE_FAILED')(async (req, res) => {
+  const result = await prepareChat();
+  res.json(result);
+});
 
 // Send message to Gemini
-exports.message = async (req, res, next) => {
-  try {
-    const reply = await sendChat(req.body.prompt);
-    res.json({ reply });
-  } catch (err) {
-    console.error('[ChatController] Message error:', err);
-    logErrorToDB({
-      type: 'CHAT_SEND_FAILED',
-      message: err.message,
-      stack: err.stack,
-      route: '/chat/message',
-      input: req.body
-    });
-    next(err);
-  }
-};
+exports.message = withErrorHandler('ChatController', '/chat/message', 'CHAT_SEND_FAILED')(async (req, res) => {
+  const reply = await sendChat(req.body.prompt);
+  res.json({ reply });
+});
 
 // Send message to ChatGPT
-exports.messageGPT = async (req, res, next) => {
-  try {
-    const reply = await sendChatGPT(req.body.prompt);
-    res.json({ reply });
-  } catch (err) {
-    console.error('[ChatGPTController] Message error:', err);
-    logErrorToDB({
-      type: 'CHATGPT_SEND_FAILED',
-      message: err.message,
-      stack: err.stack,
-      route: '/chatgpt/message',
-      input: req.body
-    });
-    next(err);
-  }
-};
+exports.messageGPT = withErrorHandler('ChatGPTController', '/chatgpt/message', 'CHATGPT_SEND_FAILED')(async (req, res) => {
+  const reply = await sendChatGPT(req.body.prompt);
+  res.json({ reply });
+});

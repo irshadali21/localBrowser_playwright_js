@@ -1,5 +1,8 @@
 // controllers/internalController.js
 const crypto = require('crypto');
+const os = require('os');
+const http = require('http');
+const https = require('https');
 const StartupWorkerHandshake = require('../bootstrap/startupWorkerHandshake');
 const db = require('../utils/db');
 
@@ -370,7 +373,7 @@ class InternalController {
         WHERE id IN (${placeholders})
       `);
       
-      const processingBy = `${require('os').hostname()}:${process.pid}`;
+      const processingBy = `${os.hostname()}:${process.pid}`;
       stmt.run(this.workerId, processingBy, ...taskIds);
       
       this.logger.info('[InternalController] Marked tasks as processing', {
@@ -412,7 +415,7 @@ class InternalController {
         taskResult.executed_at,
         taskResult.duration_ms || 0,
         taskResult.worker_id || this.workerId,
-        taskResult.processing_by || `${require('os').hostname()}:${process.pid}`,
+        taskResult.processing_by || `${os.hostname()}:${process.pid}`,
         taskResult.task_id
       );
       
@@ -438,10 +441,6 @@ class InternalController {
     }
 
     try {
-      const crypto = require('crypto');
-      const http = require('http');
-      const https = require('https');
-      
       const timestamp = Math.floor(Date.now() / 1000);
       const signature = crypto
         .createHmac('sha256', process.env.LOCALBROWSER_SECRET)
