@@ -29,7 +29,7 @@ function createApp() {
 
   // Public Routes
   app.use('/chat', require('../routes/chatRoutes'));
-  app.use('/browser', require('../routes/browserRoutes'));
+  app.use('/api/v1/browser', require('../routes/browserRoutes'));
   app.use('/error', require('../routes/errorRoutes'));
   app.use('/pages', require('../routes/pageRoutes'));
   app.use('/jobs', require('../routes/jobRoutes'));

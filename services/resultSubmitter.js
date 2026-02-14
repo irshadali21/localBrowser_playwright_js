@@ -18,6 +18,7 @@ class ResultSubmitter {
     this.maxRetries = config.maxRetries || 3;
     this.retryDelayMs = config.retryDelayMs || 2000;
     this.requestTimeout = config.requestTimeout || 30000; // 30 second timeout
+    this.logger = config.logger || { info: () => {}, warn: () => {}, error: () => {} };
 
     if (!this.laravelUrl || !this.secret) {
       throw new Error('LARAVEL_INTERNAL_URL and LOCALBROWSER_SECRET must be configured');
@@ -30,7 +31,7 @@ class ResultSubmitter {
    * @returns {Promise<Object>} Response from Laravel
    */
   async submit(result) {
-    console.log(`[ResultSubmitter] Submitting result for task ${result.task_id}`, {
+    this.logger.info(`[ResultSubmitter] Submitting result for task ${result.task_id}`, {
       type: result.type,
       status: result.success ? 'completed' : 'failed',
       error: result.error || null,
@@ -40,14 +41,14 @@ class ResultSubmitter {
     for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
       try {
         const response = await this._submitWithSignature(result);
-        console.log(`[ResultSubmitter] Task ${result.task_id} submitted successfully`, {
+        this.logger.info(`[ResultSubmitter] Task ${result.task_id} submitted successfully`, {
           status: response.statusCode,
           attempt,
         });
 
         return response;
       } catch (error) {
-        console.warn(`[ResultSubmitter] Submission attempt ${attempt}/${this.maxRetries} failed:`, {
+        this.logger.warn(`[ResultSubmitter] Submission attempt ${attempt}/${this.maxRetries} failed:`, {
           taskId: result.task_id,
           error: error.message,
         });
@@ -98,7 +99,7 @@ class ResultSubmitter {
       const isHttps = url.protocol === 'https:';
       const client = isHttps ? https : http;
 
-      console.log(`[ResultSubmitter] Submitting to: ${url.href}`);
+      this.logger.info(`[ResultSubmitter] Submitting to: ${url.href}`);
 
       const options = {
         hostname: url.hostname,
@@ -127,13 +128,13 @@ class ResultSubmitter {
           // Handle redirects
           if (res.statusCode >= 300 && res.statusCode < 400) {
             const redirectUrl = res.headers.location;
-            console.error(`[ResultSubmitter] Unexpected redirect (${res.statusCode}) to: ${redirectUrl}`);
-            console.error('[ResultSubmitter] This usually means:');
-            console.error('  1. The Laravel endpoint /internal/task-result does not exist');
-            console.error('  2. CSRF middleware is interfering (add route to api.php or exclude from CSRF)');
-            console.error('  3. Authentication middleware is blocking the request');
-            console.error('  4. LARAVEL_INTERNAL_URL in .env is incorrect');
-            console.error(`[ResultSubmitter] Current LARAVEL_INTERNAL_URL: ${this.laravelUrl}`);
+            this.logger.error(`[ResultSubmitter] Unexpected redirect (${res.statusCode}) to: ${redirectUrl}`);
+            this.logger.error('[ResultSubmitter] This usually means:');
+            this.logger.error('  1. The Laravel endpoint /internal/task-result does not exist');
+            this.logger.error('  2. CSRF middleware is interfering (add route to api.php or exclude from CSRF)');
+            this.logger.error('  3. Authentication middleware is blocking the request');
+            this.logger.error('  4. LARAVEL_INTERNAL_URL in .env is incorrect');
+            this.logger.error(`[ResultSubmitter] Current LARAVEL_INTERNAL_URL: ${this.laravelUrl}`);
             
             reject(new Error(`Laravel returned redirect ${res.statusCode} to ${redirectUrl}. Check Laravel routes and middleware.`));
             return;
@@ -170,7 +171,7 @@ class ResultSubmitter {
    * @returns {Promise<Array>} Array of submission responses
    */
   async submitBatch(results) {
-    console.log(`[ResultSubmitter] Submitting batch of ${results.length} results`);
+    this.logger.info(`[ResultSubmitter] Submitting batch of ${results.length} results`);
 
     const responses = [];
 
