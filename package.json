@@ -17,7 +17,6 @@
     "better-sqlite3": "^12.2.0",
     "dotenv": "^17.0.0",
     "express": "^5.1.0",
-    "lighthouse": "^13.0.1",
     "pino": "^10.3.1"
   },
   "devDependencies": {
