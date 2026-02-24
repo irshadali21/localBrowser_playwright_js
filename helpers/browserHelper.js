@@ -222,6 +222,15 @@ async function getHtmlFile(fileId) {
   return await storage.getHtml(fileId);
 }
 
+/**
+ * Get a page from the browser pool for direct use
+ * Useful for tasks that need low-level browser control
+ * @returns {Promise<{page: Page, id: string}>} Page and page ID
+ */
+async function getPage() {
+  return await requestPage('browser');
+}
+
 module.exports = {
   executeCode,
   googleSearch,
@@ -229,5 +238,6 @@ module.exports = {
   scrapeProduct,
   runScript,
   closeBrowser,
-  getHtmlFile
+  getHtmlFile,
+  getPage
 };

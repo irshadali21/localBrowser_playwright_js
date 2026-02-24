@@ -1,21 +1,34 @@
 // utils/logger.js
-const fs = require('fs');
+// Structured logging with pino - production-ready logging
+
+const pino = require('pino');
 const path = require('path');
 
-const logDir = path.resolve(__dirname, '../logs');
-if (!fs.existsSync(logDir)) {
-  fs.mkdirSync(logDir, { recursive: true });
+const logPath = path.join(__dirname, '../logs/app.log');
+
+// Ensure logs directory exists
+const fs = require('fs');
+const logsDir = path.dirname(logPath);
+if (!fs.existsSync(logsDir)) {
+  fs.mkdirSync(logsDir, { recursive: true });
 }
 
-const logFile = path.join(logDir, `log-${new Date().toISOString().split('T')[0]}.txt`);
+const logger = pino({
+  level: process.env.LOG_LEVEL || 'info',
+  transport: process.env.NODE_ENV !== 'production' ? {
+    target: 'pino/file',
+    options: { destination: 1 } // stdout in dev
+  } : {
+    target: 'pino/file',
+    options: { destination: logPath }
+  },
+  formatters: {
+    level: (label) => ({ level: label }),
+  },
+  timestamp: pino.stdTimeFunctions.isoTime,
+});
 
-function logger(message) {
-  const timestamp = new Date().toISOString();
-  const fullMsg = `[${timestamp}] ${message}\n`;
-  fs.appendFile(logFile, fullMsg, err => {
-    if (err) console.error('[logger] Failed to write log:', err.message);
-  });
-  console.log(fullMsg.trim());
-}
+// Create child loggers for different modules
+const createLogger = (moduleName) => logger.child({ module: moduleName });
 
-module.exports = { logger };
+module.exports = { logger, createLogger };

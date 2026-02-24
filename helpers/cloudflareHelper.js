@@ -30,8 +30,9 @@ async function isCloudflareChallenge(page) {
  * @returns {Promise<boolean>} - True if challenge passed, false if still blocked
  */
 async function waitForCloudflareChallenge(page, options = {}) {
-  const { timeout = 30000, checkInterval = 1000 } = options;
+  const { timeout = 30000, checkInterval = 1000, useHumanInteraction = true } = options;
   const startTime = Date.now();
+  let humanInteractionAttempted = false;
 
   console.log('[Cloudflare] Detected challenge, waiting for clearance...');
 
@@ -48,8 +49,30 @@ async function waitForCloudflareChallenge(page, options = {}) {
       return true;
     }
 
+    // Try human interaction after 5 seconds if challenge still present
+    if (useHumanInteraction && !humanInteractionAttempted && (Date.now() - startTime) > 5000) {
+      console.log('[Cloudflare] Attempting human interaction to solve challenge...');
+      const solved = await solveCloudflareChallenge(page);
+      
+      if (solved) {
+        console.log('[Cloudflare] Challenge resolved via human interaction!');
+        return true;
+      }
+      
+      humanInteractionAttempted = true;
+    }
+
     const elapsed = Math.round((Date.now() - startTime) / 1000);
     console.log(`[Cloudflare] Still in challenge... (${elapsed}s elapsed)`);
+  }
+
+  // Last attempt with human interaction if not yet tried
+  if (useHumanInteraction && !humanInteractionAttempted) {
+    console.log('[Cloudflare] Final attempt with human interaction...');
+    const solved = await solveCloudflareChallenge(page);
+    if (solved) {
+      return true;
+    }
   }
 
   console.log('[Cloudflare] Challenge timeout - may still be blocked');
@@ -189,9 +212,59 @@ async function simulateHumanBehavior(page) {
   }
 }
 
+/**
+ * Solves Cloudflare challenge by simulating human interaction
+ * Presses tab to focus the challenge button, then spacebar to click it
+ * @param {Page} page - Playwright page object
+ * @returns {Promise<boolean>} - True if challenge was resolved
+ */
+async function solveCloudflareChallenge(page) {
+  try {
+    console.log('[Cloudflare] Attempting to solve challenge with human interaction...');
+    
+    // First, simulate human behavior (mouse movement + scroll)
+    await simulateHumanBehavior(page);
+    
+    // Press Tab to focus on the challenge button
+    await page.keyboard.press('Tab');
+    await page.waitForTimeout(500);
+    
+    // Press Spacebar to activate the challenge
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(500);
+    
+    // Try multiple tab+space combinations in case there are multiple elements
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('Tab');
+      await page.waitForTimeout(300);
+      await page.keyboard.press('Space');
+      await page.waitForTimeout(300);
+    }
+    
+    // Wait 3 seconds for the challenge to resolve
+    console.log('[Cloudflare] Waiting 3 seconds for challenge resolution...');
+    await page.waitForTimeout(3000);
+    
+    // Check if challenge is still present
+    const stillInChallenge = await isCloudflareChallenge(page);
+    
+    if (stillInChallenge) {
+      console.log('[Cloudflare] Challenge still present after human interaction');
+      return false;
+    }
+    
+    console.log('[Cloudflare] Challenge resolved successfully!');
+    return true;
+  } catch (err) {
+    console.error('[Cloudflare] Error solving challenge:', err.message);
+    return false;
+  }
+}
+
 module.exports = {
   isCloudflareChallenge,
   waitForCloudflareChallenge,
   gotoWithCloudflare,
   simulateHumanBehavior,
+  solveCloudflareChallenge,
 };

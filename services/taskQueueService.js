@@ -11,7 +11,7 @@ const crypto = require('crypto');
  */
 class TaskQueueService {
   constructor(config = {}) {
-    this.logger = config.logger || console;
+    this.logger = config.logger || { info: () => {}, error: () => {}, warn: () => {} };
     this.maxConcurrentTasks = config.maxConcurrentTasks || 3;
     this.activeTasks = new Set();
   }
@@ -23,12 +23,10 @@ class TaskQueueService {
    */
   async enqueueTask(task) {
     try {
-      // Validate task
       if (!task.type || !task.url) {
         throw new Error('Task must have type and url');
       }
 
-      // Generate unique task ID if not provided
       const taskId = task.id || crypto.randomBytes(16).toString('hex');
 
       const stmt = db.prepare(`
@@ -36,22 +34,12 @@ class TaskQueueService {
         VALUES (?, ?, ?, ?, 'pending', datetime('now'))
       `);
 
-      stmt.run(
-        taskId,
-        task.type,
-        task.url,
-        task.payload ? JSON.stringify(task.payload) : null
-      );
+      stmt.run(taskId, task.type, task.url, task.payload ? JSON.stringify(task.payload) : null);
 
-      this.logger.info('[TaskQueueService] Task enqueued', {
-        taskId,
-        type: task.type,
-        url: task.url,
-      });
-
+      this.logger.info({ taskId, type: task.type, url: task.url }, 'Task enqueued');
       return taskId;
     } catch (error) {
-      this.logger.error('[TaskQueueService] Failed to enqueue task:', error);
+      this.logger.error({ error: error.message }, 'Failed to enqueue task');
       throw error;
     }
   }
@@ -73,25 +61,16 @@ class TaskQueueService {
       const insertMany = db.transaction((tasksToInsert) => {
         for (const task of tasksToInsert) {
           const taskId = task.id || crypto.randomBytes(16).toString('hex');
-          stmt.run(
-            taskId,
-            task.type,
-            task.url,
-            task.payload ? JSON.stringify(task.payload) : null
-          );
+          stmt.run(taskId, task.type, task.url, task.payload ? JSON.stringify(task.payload) : null);
           taskIds.push(taskId);
         }
       });
 
       insertMany(tasks);
-
-      this.logger.info('[TaskQueueService] Batch enqueued', {
-        count: taskIds.length,
-      });
-
+      this.logger.info({ count: taskIds.length }, 'Batch enqueued');
       return taskIds;
     } catch (error) {
-      this.logger.error('[TaskQueueService] Failed to enqueue batch:', error);
+      this.logger.error({ error: error.message }, 'Failed to enqueue batch');
       throw error;
     }
   }
@@ -112,16 +91,13 @@ class TaskQueueService {
       `);
 
       const rows = stmt.all(limit);
-
       return rows.map(row => ({
-        id: row.id,
-        type: row.type,
-        url: row.url,
+        id: row.id, type: row.type, url: row.url,
         payload: row.payload ? JSON.parse(row.payload) : {},
         created_at: row.created_at,
       }));
     } catch (error) {
-      this.logger.error('[TaskQueueService] Failed to get pending tasks:', error);
+      this.logger.error({ error: error.message }, 'Failed to get pending tasks');
       return [];
     }
   }
@@ -134,34 +110,26 @@ class TaskQueueService {
   async getTask(taskId) {
     try {
       const stmt = db.prepare(`
-        SELECT id, type, url, payload, status, result, error, 
-               worker_id, processing_by, created_at, started_at, 
+        SELECT id, type, url, payload, status, result, error,
+               worker_id, processing_by, created_at, started_at,
                completed_at, duration_ms
         FROM browser_tasks
         WHERE id = ?
       `);
 
       const row = stmt.get(taskId);
-
       if (!row) return null;
 
       return {
-        id: row.id,
-        type: row.type,
-        url: row.url,
+        id: row.id, type: row.type, url: row.url,
         payload: row.payload ? JSON.parse(row.payload) : {},
-        status: row.status,
-        result: row.result ? JSON.parse(row.result) : null,
-        error: row.error,
-        worker_id: row.worker_id,
-        processing_by: row.processing_by,
-        created_at: row.created_at,
-        started_at: row.started_at,
-        completed_at: row.completed_at,
-        duration_ms: row.duration_ms,
+        status: row.status, result: row.result ? JSON.parse(row.result) : null,
+        error: row.error, worker_id: row.worker_id, processing_by: row.processing_by,
+        created_at: row.created_at, started_at: row.started_at,
+        completed_at: row.completed_at, duration_ms: row.duration_ms,
       };
     } catch (error) {
-      this.logger.error('[TaskQueueService] Failed to get task:', error);
+      this.logger.error({ error: error.message }, 'Failed to get task');
       return null;
     }
   }
@@ -178,49 +146,25 @@ class TaskQueueService {
       const values = [status];
 
       if (status === 'processing') {
-        updates.push('started_at = datetime(\'now\')');
-        if (metadata.worker_id) {
-          updates.push('worker_id = ?');
-          values.push(metadata.worker_id);
-        }
-        if (metadata.processing_by) {
-          updates.push('processing_by = ?');
-          values.push(metadata.processing_by);
-        }
+        updates.push("started_at = datetime('now')");
+        if (metadata.worker_id) { updates.push('worker_id = ?'); values.push(metadata.worker_id); }
+        if (metadata.processing_by) { updates.push('processing_by = ?'); values.push(metadata.processing_by); }
       }
 
       if (status === 'completed' || status === 'failed') {
-        updates.push('completed_at = datetime(\'now\')');
-        if (metadata.result) {
-          updates.push('result = ?');
-          values.push(JSON.stringify(metadata.result));
-        }
-        if (metadata.error) {
-          updates.push('error = ?');
-          values.push(metadata.error);
-        }
-        if (metadata.duration_ms) {
-          updates.push('duration_ms = ?');
-          values.push(metadata.duration_ms);
-        }
+        updates.push("completed_at = datetime('now')");
+        if (metadata.result) { updates.push('result = ?'); values.push(JSON.stringify(metadata.result)); }
+        if (metadata.error) { updates.push('error = ?'); values.push(metadata.error); }
+        if (metadata.duration_ms) { updates.push('duration_ms = ?'); values.push(metadata.duration_ms); }
       }
 
       values.push(taskId);
-
-      const stmt = db.prepare(`
-        UPDATE browser_tasks
-        SET ${updates.join(', ')}
-        WHERE id = ?
-      `);
-
+      const stmt = db.prepare(`UPDATE browser_tasks SET ${updates.join(', ')} WHERE id = ?`);
       stmt.run(...values);
 
-      this.logger.info('[TaskQueueService] Task status updated', {
-        taskId,
-        status,
-      });
+      this.logger.info({ taskId, status }, 'Task status updated');
     } catch (error) {
-      this.logger.error('[TaskQueueService] Failed to update task status:', error);
+      this.logger.error({ error: error.message }, 'Failed to update task status');
       throw error;
     }
   }
@@ -232,31 +176,16 @@ class TaskQueueService {
   async getStatistics() {
     try {
       const stmt = db.prepare(`
-        SELECT 
-          status,
-          COUNT(*) as count
-        FROM browser_tasks
-        GROUP BY status
+        SELECT status, COUNT(*) as count FROM browser_tasks GROUP BY status
       `);
 
       const rows = stmt.all();
-      const stats = {
-        total: 0,
-        pending: 0,
-        processing: 0,
-        completed: 0,
-        failed: 0,
-      };
-
-      rows.forEach(row => {
-        stats[row.status] = row.count;
-        stats.total += row.count;
-      });
-
+      const stats = { total: 0, pending: 0, processing: 0, completed: 0, failed: 0 };
+      rows.forEach(row => { stats[row.status] = row.count; stats.total += row.count; });
       return stats;
     } catch (error) {
-      this.logger.error('[TaskQueueService] Failed to get statistics:', error);
-      return { total: 0, pending: 0, processing: 0, completed: 0, failed: 0 };
+      this.logger.error({ error: error.message }, 'Failed to get statistics');
+      return stats;
     }
   }
 
@@ -274,15 +203,10 @@ class TaskQueueService {
       `);
 
       const result = stmt.run(olderThanDays);
-
-      this.logger.info('[TaskQueueService] Cleaned up old tasks', {
-        deleted: result.changes,
-        olderThanDays,
-      });
-
+      this.logger.info({ deleted: result.changes, olderThanDays }, 'Cleaned up old tasks');
       return result.changes;
     } catch (error) {
-      this.logger.error('[TaskQueueService] Failed to cleanup old tasks:', error);
+      this.logger.error({ error: error.message }, 'Failed to cleanup old tasks');
       return 0;
     }
   }
@@ -296,26 +220,18 @@ class TaskQueueService {
     try {
       const stmt = db.prepare(`
         UPDATE browser_tasks
-        SET status = 'pending',
-            worker_id = NULL,
-            processing_by = NULL,
-            started_at = NULL
+        SET status = 'pending', worker_id = NULL, processing_by = NULL, started_at = NULL
         WHERE status = 'processing'
           AND started_at < datetime('now', '-' || ? || ' minutes')
       `);
 
       const result = stmt.run(stuckAfterMinutes);
-
       if (result.changes > 0) {
-        this.logger.warn('[TaskQueueService] Reset stuck tasks', {
-          count: result.changes,
-          stuckAfterMinutes,
-        });
+        this.logger.warn({ count: result.changes, stuckAfterMinutes }, 'Reset stuck tasks');
       }
-
       return result.changes;
     } catch (error) {
-      this.logger.error('[TaskQueueService] Failed to reset stuck tasks:', error);
+      this.logger.error({ error: error.message }, 'Failed to reset stuck tasks');
       return 0;
     }
   }
